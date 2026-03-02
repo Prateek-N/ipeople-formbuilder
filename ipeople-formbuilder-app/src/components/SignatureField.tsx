@@ -5,6 +5,9 @@ type Props = {
   width?: number;
   height?: number;
   value?: string | null; // PNG dataURL
+  required?: boolean;
+  showError?: boolean; // NEW: parent can trigger error display (on submit)
+  errorText?: string;
   onChange: (dataUrl: string | null) => void;
 };
 
@@ -13,6 +16,9 @@ export default function SignatureField({
   width = 520,
   height = 220,
   value = null,
+  required = false,
+  showError = false,
+  errorText = "Signature is required.",
   onChange,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -20,6 +26,7 @@ export default function SignatureField({
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
 
   const [hasInk, setHasInk] = useState<boolean>(!!value);
+  const [localShowError, setLocalShowError] = useState<boolean>(false);
 
   const ratio = useMemo(() => window.devicePixelRatio || 1, []);
 
@@ -33,33 +40,30 @@ export default function SignatureField({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // CSS size
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
 
-    // actual pixel buffer (for crisp drawing on high DPI screens)
     canvas.width = Math.floor(width * ratio);
     canvas.height = Math.floor(height * ratio);
 
     const ctx = getCtx();
     if (!ctx) return;
 
-    // scale all drawing operations
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-
-    // default pen style
     ctx.lineWidth = 2;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
   }
 
   function clear() {
-    const canvas = canvasRef.current;
     const ctx = getCtx();
-    if (!canvas || !ctx) return;
+    if (!ctx) return;
+
     ctx.clearRect(0, 0, width, height);
     setHasInk(false);
     onChange(null);
+
+    if (required) setLocalShowError(true);
   }
 
   function loadFromValue(dataUrl: string) {
@@ -67,9 +71,12 @@ export default function SignatureField({
     img.onload = () => {
       const ctx = getCtx();
       if (!ctx) return;
+
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
+
       setHasInk(true);
+      setLocalShowError(false);
     };
     img.src = dataUrl;
   }
@@ -78,7 +85,6 @@ export default function SignatureField({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // We want the CSS-size image (not scaled buffer), so create an export canvas
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = width;
     exportCanvas.height = height;
@@ -90,16 +96,17 @@ export default function SignatureField({
 
     const dataUrl = exportCanvas.toDataURL("image/png");
     onChange(dataUrl);
+
+    setHasInk(true);
+    setLocalShowError(false);
   }
 
   function getPointFromEvent(e: PointerEvent) {
     const canvas = canvasRef.current;
     if (!canvas) return null;
+
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
   function startDraw(e: PointerEvent) {
@@ -109,8 +116,8 @@ export default function SignatureField({
     drawingRef.current = true;
     const p = getPointFromEvent(e);
     if (!p) return;
-    lastPointRef.current = p;
 
+    lastPointRef.current = p;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
   }
@@ -123,13 +130,6 @@ export default function SignatureField({
     const p = getPointFromEvent(e);
     if (!p) return;
 
-    const last = lastPointRef.current;
-    if (!last) {
-      lastPointRef.current = p;
-      return;
-    }
-
-    // draw line segment
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
 
@@ -142,7 +142,6 @@ export default function SignatureField({
     drawingRef.current = false;
     lastPointRef.current = null;
 
-    // Save after user finishes a stroke
     save();
   }
 
@@ -152,7 +151,6 @@ export default function SignatureField({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // Important for touch: avoid scrolling while drawing
     canvas.style.touchAction = "none";
 
     const onPointerDown = (e: PointerEvent) => {
@@ -188,13 +186,19 @@ export default function SignatureField({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [width, height, ratio]);
 
-  // If parent passes a saved signature, load it
   useEffect(() => {
     if (!value) return;
     setCanvasSize();
     loadFromValue(value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
+
+  // NEW: when parent triggers submit validation
+  useEffect(() => {
+    if (required && showError && !hasInk) {
+      setLocalShowError(true);
+    }
+  }, [required, showError, hasInk]);
 
   function downloadPng() {
     const canvas = canvasRef.current;
@@ -210,16 +214,19 @@ export default function SignatureField({
     exportCtx.drawImage(canvas, 0, 0, width, height);
 
     const dataUrl = exportCanvas.toDataURL("image/png");
-
     const a = document.createElement("a");
     a.href = dataUrl;
     a.download = "signature.png";
     a.click();
   }
 
+  const shouldShowError = required && (localShowError || (showError && !hasInk));
+
   return (
     <div style={{ maxWidth: width }}>
-      <label style={{ display: "block", fontWeight: 600, marginBottom: 8 }}>{label}</label>
+      <label style={{ display: "block", fontWeight: 600, marginBottom: 8 }}>
+        {label} {required ? <span style={{ color: "crimson" }}>*</span> : null}
+      </label>
 
       <div
         style={{
@@ -252,6 +259,8 @@ export default function SignatureField({
             Draw with mouse or touch.
           </div>
         </div>
+
+        {shouldShowError && <div style={{ color: "crimson", marginTop: 8 }}>{errorText}</div>}
       </div>
     </div>
   );
